@@ -109,11 +109,24 @@ export function getNoteForDegree(
       targetMidi = valid[idx];
     } else {
       // STEP 3: NO VALID CANDIDATES
-      // This means we cannot play this degree without violating difficulty rules
-      // SOLUTION: Stay on the same note (repeat previous) to maintain melodic flow
-      // This is better than breaking difficulty rules or going out of range
-      console.warn(`Cannot play degree ${degree} in key ${key} within range ${minMidi}-${maxMidi} and difficulty ${difficulty}. Repeating previous note.`);
-      targetMidi = previousMidi;
+      // No octave of this degree is both in range and within the difficulty's
+      // jump limit, so one of the two rules has to give.
+      //
+      // It used to repeat the previous note. That is the worst of the options
+      // available, because the degree returned below is derived from the
+      // pitch that ends up being played — so repeating silently replaces the
+      // degree the melody asked for with the previous one, and a few of those
+      // in a row turn a melody into one note sung six times. Reported exactly
+      // that way.
+      //
+      // Keeping the degree and accepting a wider interval than the difficulty
+      // would like is the smaller compromise: the melody still contains what
+      // it was built to contain.
+      const inRange = candidates.filter(m => m >= minMidi && m <= maxMidi);
+      targetMidi = inRange.length
+        ? inRange.reduce((best, m) =>
+            Math.abs(m - previousMidi) < Math.abs(best - previousMidi) ? m : best)
+        : previousMidi;
     }
   } else {
     // Starting note logic - also check wider range

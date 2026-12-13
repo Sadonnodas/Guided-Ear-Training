@@ -104,6 +104,12 @@ const BAR_PATTERNS: Record<RhythmStyle, number[][]> = {
   ],
 };
 
+/**
+ * The most times one degree may be sung in a row. Two in a row is musical;
+ * six is not a melody at all.
+ */
+const MAX_SAME_IN_A_ROW = 3;
+
 /** A melody is two bars, as it has always been. */
 const BARS_PER_MELODY = 2;
 
@@ -208,15 +214,14 @@ function buildMelody(options: GeneratorOptions): NoteEvent[] {
       }
   }
 
-  // 4. Fill the rest from the pool, avoiding three of the same in a row.
+  // 4. Fill the rest from the pool, avoiding long runs of one degree.
   for (let i = 0; i < sounding; i++) {
       if (degrees[i] !== null) continue;
       let candidates = [...pool];
-      if (i >= 2) {
-          const prev1 = degrees[i - 1];
-          const prev2 = degrees[i - 2];
-          if (prev1 && prev2 && prev1 === prev2) {
-              const thinned = candidates.filter(d => d !== prev1);
+      if (i >= MAX_SAME_IN_A_ROW) {
+          const run = degrees.slice(i - MAX_SAME_IN_A_ROW, i);
+          if (run.every(d => d && d === run[0])) {
+              const thinned = candidates.filter(d => d !== run[0]);
               if (thinned.length) candidates = thinned;
           }
       }
@@ -229,11 +234,35 @@ function buildMelody(options: GeneratorOptions): NoteEvent[] {
   let lastMidi: number | null = null;
   let hasLeaped = false; // Internal flag to track if we've already done a big leap
 
+  // How many notes at the end of the melody so far already sing this degree.
+  const tailRun = (degree: ScaleDegree): number => {
+      let n = 0;
+      for (let k = melody.length - 1; k >= 0 && melody[k].noteInfo.degree === degree; k--) n++;
+      return n;
+  };
+
   slots.forEach((beats, i) => {
       const safeDegree = degrees[i] || "1";
 
       // Pass the difficulty and current leap status
-      const event = createEvent(safeDegree, key, scaleType, currentBeat, beats, lastMidi, constraints.difficulty || "normal", hasLeaped, constraints);
+      let event = createEvent(safeDegree, key, scaleType, currentBeat, beats, lastMidi, constraints.difficulty || "normal", hasLeaped, constraints);
+
+      // The degree that comes back is not always the one asked for: it is
+      // derived from the pitch that could actually be placed. So the run
+      // limit is applied here, to what will be heard, rather than only to the
+      // plan above — which is how "1 5 5 5 5 5 5" got through.
+      if (tailRun(event.noteInfo.degree) >= MAX_SAME_IN_A_ROW) {
+          const alternatives = pool
+              .filter(d => d !== event.noteInfo.degree)
+              .sort(() => Math.random() - 0.5);
+          for (const alt of alternatives) {
+              const candidate = createEvent(alt, key, scaleType, currentBeat, beats, lastMidi, constraints.difficulty || "normal", hasLeaped, constraints);
+              if (tailRun(candidate.noteInfo.degree) < MAX_SAME_IN_A_ROW) {
+                  event = candidate;
+                  break;
+              }
+          }
+      }
 
       // If this specific note created a leap > 7 semitones, trip the flag
       if (lastMidi !== null && Math.abs(event.noteInfo.midi - lastMidi) > 7) {
