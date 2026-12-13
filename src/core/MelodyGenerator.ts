@@ -1,4 +1,4 @@
-import { getNoteForDegree } from "../audio/MusicTheory";
+import { getNoteForDegree, jumpLimitFor } from "../audio/MusicTheory";
 import type { NoteEvent, MusicalKey, ScaleType, ScaleDegree, MelodyConstraints, MelodyDifficulty, RhythmStyle } from "../types";
 
 interface GeneratorOptions {
@@ -109,6 +109,25 @@ const BAR_PATTERNS: Record<RhythmStyle, number[][]> = {
  * six is not a melody at all.
  */
 const MAX_SAME_IN_A_ROW = 3;
+
+/**
+ * How many intervals wider than the difficulty's jump limit one melody may
+ * contain.
+ *
+ * There has to be some allowance. When no octave of the wanted degree fits
+ * both the jump limit and the vocal range, something has to give, and
+ * `getNoteForDegree` rightly keeps the degree and takes the wider interval —
+ * silently substituting a different degree is what produced "1 5 5 5 5 5 5".
+ * But the compromise only stays small if it stays rare: an "easiest" melody
+ * with four tenths in it is not easiest by any reading. So one note per melody
+ * may exceed the cap, and after that the generator looks for another degree
+ * from the pool that fits inside it.
+ *
+ * Unavoidable cases remain. A vocal range of exactly one octave holds just one
+ * octave of each degree, so the interval between any two degrees is fixed and
+ * no choice of degree can shrink it; there the allowance is simply exceeded.
+ */
+const MAX_OVERSIZED_JUMPS = 1;
 
 /** A melody is two bars, as it has always been. */
 const BARS_PER_MELODY = 2;
@@ -234,6 +253,9 @@ function buildMelody(options: GeneratorOptions): NoteEvent[] {
   let lastMidi: number | null = null;
   let hasLeaped = false; // Internal flag to track if we've already done a big leap
 
+  const difficulty = constraints.difficulty || "normal";
+  let oversizedJumps = 0;
+
   // How many notes at the end of the melody so far already sing this degree.
   const tailRun = (degree: ScaleDegree): number => {
       let n = 0;
@@ -243,26 +265,38 @@ function buildMelody(options: GeneratorOptions): NoteEvent[] {
 
   slots.forEach((beats, i) => {
       const safeDegree = degrees[i] || "1";
+      const cap = jumpLimitFor(difficulty, hasLeaped);
+      const isOversized = (midi: number) =>
+          lastMidi !== null && Math.abs(midi - lastMidi) > cap;
 
-      // Pass the difficulty and current leap status
-      let event = createEvent(safeDegree, key, scaleType, currentBeat, beats, lastMidi, constraints.difficulty || "normal", hasLeaped, constraints);
+      const place = (degree: ScaleDegree) =>
+          createEvent(degree, key, scaleType, currentBeat, beats, lastMidi, difficulty, hasLeaped, constraints);
 
-      // The degree that comes back is not always the one asked for: it is
-      // derived from the pitch that could actually be placed. So the run
-      // limit is applied here, to what will be heard, rather than only to the
-      // plan above — which is how "1 5 5 5 5 5 5" got through.
-      if (tailRun(event.noteInfo.degree) >= MAX_SAME_IN_A_ROW) {
+      // Both checks are made on the note that will actually be heard, not on
+      // the plan above. The degree that comes back is not always the one asked
+      // for — it is derived from the pitch that could be placed — which is how
+      // "1 5 5 5 5 5 5" got through the run limit in step 4.
+      const runOk = (ev: NoteEvent) => tailRun(ev.noteInfo.degree) < MAX_SAME_IN_A_ROW;
+      const jumpOk = (ev: NoteEvent) =>
+          !isOversized(ev.noteInfo.midi) || oversizedJumps < MAX_OVERSIZED_JUMPS;
+
+      let event = place(safeDegree);
+
+      if (!runOk(event) || !jumpOk(event)) {
           const alternatives = pool
               .filter(d => d !== event.noteInfo.degree)
-              .sort(() => Math.random() - 0.5);
-          for (const alt of alternatives) {
-              const candidate = createEvent(alt, key, scaleType, currentBeat, beats, lastMidi, constraints.difficulty || "normal", hasLeaped, constraints);
-              if (tailRun(candidate.noteInfo.degree) < MAX_SAME_IN_A_ROW) {
-                  event = candidate;
-                  break;
-              }
-          }
+              .sort(() => Math.random() - 0.5)
+              .map(place);
+
+          // A degree that satisfies both rules if there is one; failing that,
+          // one that at least keeps the run limit, since a melody stuck on one
+          // note is the worse outcome; failing that, keep what we had.
+          event = alternatives.find(ev => runOk(ev) && jumpOk(ev))
+              ?? alternatives.find(runOk)
+              ?? event;
       }
+
+      if (isOversized(event.noteInfo.midi)) oversizedJumps++;
 
       // If this specific note created a leap > 7 semitones, trip the flag
       if (lastMidi !== null && Math.abs(event.noteInfo.midi - lastMidi) > 7) {

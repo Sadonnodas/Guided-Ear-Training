@@ -28,6 +28,30 @@ const SCALE_DEGREES: Record<ScaleType, ScaleDegree[]> = {
 };
 
 /**
+ * The widest interval, in semitones, that a difficulty will place between two
+ * consecutive notes.
+ *
+ * Exported because the melody generator needs the same number: it has to know
+ * when a note it just placed exceeded the cap (which happens when no octave of
+ * the wanted degree fits both the cap and the vocal range) so it can try a
+ * different degree instead of letting the excesses pile up. Two copies of
+ * these numbers would drift apart.
+ *
+ * easiest: max a perfect 4th per jump. The old rule was "max 4, one
+ * perfect-5th exception", but the exception flag only fires on intervals > 7
+ * semitones — which the 7-semitone cap itself made impossible — so easiest was
+ * effectively just "max 7" and felt the same as easy. A plain cap at 5 keeps
+ * most motion stepwise (1↔2, 2↔3) while still letting one-step jumps like 1→4
+ * or 5→1 happen, so degrees 4-7 stay reachable inside a short melody.
+ */
+export function jumpLimitFor(difficulty: MelodyDifficulty, hasLeaped: boolean): number {
+  if (difficulty === "easiest") return 5;
+  if (difficulty === "easy") return 7; // Perfect 5th - NO EXCEPTIONS
+  if (difficulty === "normal" && hasLeaped) return 7;
+  return 12; // normal before its leap, and hard
+}
+
+/**
  * Get a valid MIDI note for a given degree, respecting:
  * - Difficulty-based jump limits (STRICTLY ENFORCED)
  * - Vocal or fretboard range constraints
@@ -62,28 +86,10 @@ export function getNoteForDegree(
     }
     
     // STRICT DIFFICULTY ENFORCEMENT
-    let jumpLimit = 12;
-    
-    if (difficulty === "easiest") {
-      // Easiest: max a perfect 4th (5 semitones) per jump. The old rule was
-      // "max 4, one perfect-5th exception", but the exception flag only fires
-      // on intervals > 7 semitones — which the 7-semitone cap itself made
-      // impossible — so easiest was effectively just "max 7" and felt the
-      // same as easy. Plain cap at 5 keeps most motion stepwise (1↔2, 2↔3)
-      // while still letting one-step jumps like 1→4 or 5→1 happen
-      // occasionally, so degrees 4-7 are still reachable inside a 4-note
-      // melody (e.g. 1→3→5 or 1→2→4→5).
-      jumpLimit = 5;
-      void hasLeaped; // intentionally unused at this difficulty
-    } else if (difficulty === "easy") {
-      jumpLimit = 7; // Perfect 5th - NO EXCEPTIONS
-    } else if (difficulty === "normal" && hasLeaped) {
-      jumpLimit = 7;
-    }
-    // hard has no limit (jumpLimit = 12)
+    const jumpLimit = jumpLimitFor(difficulty, hasLeaped);
 
     // STEP 1: Find all candidates that respect BOTH range AND jump limit
-    let valid = candidates.filter(m => {
+    const valid = candidates.filter(m => {
         const withinRange = m >= minMidi && m <= maxMidi;
         const jumpDist = Math.abs(m - previousMidi);
         return withinRange && jumpDist <= jumpLimit;
