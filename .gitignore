@@ -24,3 +24,6 @@ dist-ssr
 *.sw?
 /Cubase Project/
 *Cubase Project*
+
+# Claude Code: share the dev-server config, keep personal permissions local
+.claude/settings.local.json
