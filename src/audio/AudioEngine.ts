@@ -6,6 +6,7 @@ import { Metronome } from "./Metronome";
 import { DrumMachine } from "./DrumMachine";
 import { Scheduler } from "./Scheduler";
 import { startKeepAlive, stopKeepAlive } from "./KeepAlive";
+import { vocalSampleUrl } from "./sampleUrls";
 
 // Vocal sample range constants - these are the MIDI notes we have samples for
 // Export these so MelodyGenerator can use them to constrain note generation
@@ -672,9 +673,7 @@ export class AudioEngine {
     const vocalLoad = Promise.all(uniqueIds.map(async (id) => {
       if (this.noteBuffers.has(id)) return;
       const degree = id.split('_')[0];
-      const safeDegree = degree.replace('#', 's');
-      const safeId = id.replace('#', 's');
-      const url = `${import.meta.env.BASE_URL}samples/${safeDegree}/${safeId}.mp3`;
+      const url = vocalSampleUrl(import.meta.env.BASE_URL, degree, Number(id.split('_')[1]));
       try {
         const buffer = new Tone.ToneAudioBuffer();
         await buffer.load(url);

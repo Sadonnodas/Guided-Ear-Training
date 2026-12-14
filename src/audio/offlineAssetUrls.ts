@@ -1,3 +1,5 @@
+import { vocalSampleUrl } from './sampleUrls';
+
 /**
  * Build the full list of audio asset URLs the app might fetch at runtime —
  * vocals, bass, piano, drum samples, drum loops, and tonic drones. Used by
@@ -7,8 +9,9 @@
  * each cached URL will be served verbatim when the matching note plays.
  */
 
-// Vocal sample degrees. The AudioEngine sanitises '#' to 's' for URLs
-// (see AudioEngine.preloadNotes), so we do the same here.
+// Vocal sample degrees. The URLs come from vocalSampleUrl so that this list
+// and the AudioEngine's fetches cannot disagree about naming or versioning —
+// they did, and '#4' silently 404'd for it.
 const VOCAL_DEGREES_RAW = ['1', 'b2', '2', 'b3', '3', '4', '#4', '5', 'b6', '6', 'b7', '7'];
 const VOCAL_MIDI_MIN = 43; // G2
 const VOCAL_MIDI_MAX = 67; // G4
@@ -42,9 +45,8 @@ export function getOfflineAudioUrls(baseUrl: string): string[] {
   const urls: string[] = [];
 
   for (const deg of VOCAL_DEGREES_RAW) {
-    const safe = deg.replace('#', 's');
     for (let m = VOCAL_MIDI_MIN; m <= VOCAL_MIDI_MAX; m++) {
-      urls.push(`${base}samples/${safe}/${safe}_${m}.mp3`);
+      urls.push(vocalSampleUrl(base, deg, m));
     }
   }
   for (let m = BASS_MIDI_MIN; m <= BASS_MIDI_MAX; m++) {
