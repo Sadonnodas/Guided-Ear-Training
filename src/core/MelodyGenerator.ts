@@ -26,7 +26,7 @@ const DEGREE_TO_SEMITONE: Record<ScaleDegree, number> = {
  * 
  * FIXED: Now checks a wider range of octaves to handle all key/range combinations
  */
-function isDegreePlayableInRange(
+export function isDegreePlayableInRange(
   degree: ScaleDegree,
   key: MusicalKey,
   minMidi: number,
@@ -132,8 +132,56 @@ const MAX_OVERSIZED_JUMPS = 1;
 /** A melody is two bars, as it has always been. */
 const BARS_PER_MELODY = 2;
 
-function buildRhythm(style: RhythmStyle): number[] {
-  const patterns = BAR_PATTERNS[style] ?? BAR_PATTERNS.steady;
+/**
+ * How long a note has to last, in seconds, for a degree with an accidental to
+ * be worth singing on it.
+ *
+ * The sung samples name the accidental first — "flat", a gap, then the
+ * number, both syllables on the same pitch. Measured across all 125 of them,
+ * the number does not begin until 0.364-0.658 s in (median 0.526; b3 is the
+ * slowest, b7 the quickest). A note shorter than that is heard as "fla-" and
+ * never says which degree it was. Only the name is lost, never the pitch:
+ * both syllables sing the same note to within 0.14 semitones.
+ *
+ * 0.78 s is taken from the worst sample: 0.78 of hold plus the fade that runs
+ * past the note's end leaves roughly 0.22 s of the number, which is a safe
+ * margin for every degree rather than a close shave for the slowest.
+ *
+ * Against the tempos the app offers, that means an accidental takes a half
+ * note (2.00, 1.50, 1.20, 1.00 and 0.80 s at 60, 80, 100, 120 and 150 BPM —
+ * all of them clear it) and may take a quarter note only at 60 BPM, where a
+ * quarter is a full second.
+ *
+ * This was once 0.49 s, which worked because the samples had been edited to
+ * reach the number sooner. That edit was reverted for sounding rushed, so the
+ * whole of the problem is handled here now. If the samples are ever changed,
+ * re-measure: this number is a fact about those files, not a preference.
+ */
+const ACCIDENTAL_MIN_SECONDS = 0.78;
+
+/** Degrees whose sung sample says "flat" or "sharp" before the number. */
+const hasAccidental = (degree: ScaleDegree): boolean =>
+  degree.includes('b') || degree.includes('#');
+
+/**
+ * `minLongSlot` is a note length, in beats, that at least one bar should
+ * contain — used when the melody's degrees include an accidental, which needs
+ * a note long enough to say its name. Without this the degrees were asked to
+ * fit a rhythm already chosen, and a bar of four quarter notes simply had
+ * nowhere to put one: the melody then either dropped the accidental or clipped
+ * it, both of which this is meant to avoid.
+ *
+ * Each bar still picks freely among the patterns that qualify, so this costs
+ * variety only where it has to: of the fourteen complex patterns, nine contain
+ * a half note, as do four of the five varied ones.
+ */
+function buildRhythm(style: RhythmStyle, minLongSlot?: number): number[] {
+  const all = BAR_PATTERNS[style] ?? BAR_PATTERNS.steady;
+  const roomy = minLongSlot === undefined
+    ? all
+    : all.filter(pattern => pattern.some(beats => beats >= minLongSlot));
+  const patterns = roomy.length ? roomy : all;
+
   const beats: number[] = [];
   for (let bar = 0; bar < BARS_PER_MELODY; bar++) {
     const pattern = patterns[Math.floor(Math.random() * patterns.length)];
@@ -203,11 +251,7 @@ function buildMelody(options: GeneratorOptions): NoteEvent[] {
     playableDegrees.push("1");
   }
   
-  // 1. The rhythm first: it decides how many notes there are to fill.
-  const slots = buildRhythm(constraints.rhythm || "steady");
-  const sounding = slots.length;
-
-  // 2. The degrees this melody may use. `length` is the number of DIFFERENT
+  // 1. The degrees this melody may use. `length` is the number of DIFFERENT
   // degrees, not the number of notes — a busier rhythm repeats them rather
   // than introducing more to recognise.
   const pool = buildDegreePool(
@@ -215,6 +259,22 @@ function buildMelody(options: GeneratorOptions): NoteEvent[] {
     playableDegrees,
     [startDegree, endDegree, ...(focusedDegrees ?? [])],
   );
+
+  // 2. Then the rhythm, which decides how many notes there are to fill. This
+  // order matters: if any of the degrees carries an accidental, the rhythm is
+  // chosen so there is a note long enough to sing its name on.
+  const beatSeconds = constraints.beatSeconds;
+  const needsRoom = beatSeconds !== undefined && pool.some(hasAccidental);
+  const slots = buildRhythm(
+    constraints.rhythm || "steady",
+    needsRoom ? ACCIDENTAL_MIN_SECONDS / beatSeconds : undefined,
+  );
+  const sounding = slots.length;
+
+  // Whether an accidental sung on slot `i` would get far enough in to be
+  // heard. With no tempo given, nothing is treated as too short.
+  const fitsAccidental = (i: number): boolean =>
+      beatSeconds === undefined || slots[i] * beatSeconds >= ACCIDENTAL_MIN_SECONDS;
 
   // 3. Place the degrees that were asked for by name.
   const degrees: (ScaleDegree | null)[] = new Array(sounding).fill(null);
@@ -229,11 +289,21 @@ function buildMelody(options: GeneratorOptions): NoteEvent[] {
           .sort(() => Math.random() - 0.5);
 
       while (focusPool.length > 0 && emptyIndices.length > 0) {
-          degrees[emptyIndices.pop()!] = focusPool.pop()!;
+          const degree = focusPool.pop()!;
+          // A focused degree is the one being drilled, so it is the worst one
+          // to lose the name of: if it carries an accidental, give it a slot
+          // long enough to be heard before falling back to any slot.
+          let pick = emptyIndices.length - 1;
+          if (hasAccidental(degree)) {
+              const roomy = emptyIndices.findIndex(fitsAccidental);
+              if (roomy !== -1) pick = roomy;
+          }
+          degrees[emptyIndices.splice(pick, 1)[0]] = degree;
       }
   }
 
-  // 4. Fill the rest from the pool, avoiding long runs of one degree.
+  // 4. Fill the rest from the pool, avoiding long runs of one degree and
+  //    keeping accidentals off notes too short to say their name.
   for (let i = 0; i < sounding; i++) {
       if (degrees[i] !== null) continue;
       let candidates = [...pool];
@@ -243,6 +313,14 @@ function buildMelody(options: GeneratorOptions): NoteEvent[] {
               const thinned = candidates.filter(d => d !== run[0]);
               if (thinned.length) candidates = thinned;
           }
+      }
+      if (!fitsAccidental(i)) {
+          // Only a preference: a minor or chromatic scale at a brisk tempo can
+          // leave nothing but accidentals to choose from, and dropping them
+          // would quietly remove the degrees that most need practising. A
+          // clipped name beats a missing degree.
+          const natural = candidates.filter(d => !hasAccidental(d));
+          if (natural.length) candidates = natural;
       }
       degrees[i] = candidates[Math.floor(Math.random() * candidates.length)];
   }
@@ -288,10 +366,13 @@ function buildMelody(options: GeneratorOptions): NoteEvent[] {
               .sort(() => Math.random() - 0.5)
               .map(place);
 
-          // A degree that satisfies both rules if there is one; failing that,
-          // one that at least keeps the run limit, since a melody stuck on one
-          // note is the worse outcome; failing that, keep what we had.
-          event = alternatives.find(ev => runOk(ev) && jumpOk(ev))
+          // A degree that satisfies every rule if there is one; then one that
+          // keeps the run and jump limits while clipping an accidental's name;
+          // then one that at least keeps the run limit, since a melody stuck
+          // on one note is the worse outcome; failing all of it, what we had.
+          const nameOk = (ev: NoteEvent) => fitsAccidental(i) || !hasAccidental(ev.noteInfo.degree);
+          event = alternatives.find(ev => runOk(ev) && jumpOk(ev) && nameOk(ev))
+              ?? alternatives.find(ev => runOk(ev) && jumpOk(ev))
               ?? alternatives.find(runOk)
               ?? event;
       }
@@ -306,6 +387,128 @@ function buildMelody(options: GeneratorOptions): NoteEvent[] {
       melody.push(event);
       currentBeat += beats;
       lastMidi = event.noteInfo.midi;
+  });
+
+  return melody;
+}
+
+/**
+ * Lay a named list of degrees out as pitches you could actually sing.
+ *
+ * For the Sing Degree exercise, where a voice calls out degrees and the app
+ * sings them back afterwards. generateFixedPattern picks each octave through
+ * getNoteForDegree, which chooses roughly uniformly among every octave inside
+ * the vocal range — so "5 6 7" came out as 5, the 6 an octave below, and the 7
+ * back up again. Each pitch was a correct 5, 6 and 7, and as a melody it was
+ * nonsense, which makes it both harder to sing and harder to check.
+ *
+ * Three rules, which between them leave no ambiguity about what to sing:
+ *
+ *  1. The first note is the octave of that degree nearest the middle of the
+ *     vocal range. Nearest-to-previous alone would still not say whether the
+ *     sequence starts high and works down or the reverse; starting in the
+ *     middle answers that, and leaves room to move either way.
+ *  2. Every later note is the nearest octave of its degree to the note before
+ *     it, so consecutive degrees move by step. A tie — the two octaves exactly
+ *     a tritone either side — goes to whichever sits nearer the middle, which
+ *     keeps a sequence from walking into the edge of the range.
+ *  3. A degree repeated immediately jumps an octave instead of sitting on the
+ *     same pitch. Rule 1 would otherwise make "5 5 6" two identical notes,
+ *     which is indistinguishable from one long note; the octave makes the
+ *     repeat audible, and is worth hearing in its own right.
+ *
+ * The degree is taken as given rather than derived back from the pitch, as
+ * getNoteForDegree does: every pitch here is an exact octave of the degree
+ * asked for, so there is nothing to derive, and the voice that called out "6"
+ * can never be followed by a sung 5.
+ */
+export function generateSingableSequence(
+  degrees: ScaleDegree[],
+  key: MusicalKey,
+  minMidi: number,
+  maxMidi: number,
+  spacingBeats: number = 2,
+): NoteEvent[] {
+  const centre = (minMidi + maxMidi) / 2;
+
+  const octavesOf = (degree: ScaleDegree): number[] => {
+    const base = ROOT_MIDI[key] + DEGREE_TO_SEMITONE[degree];
+    const out: number[] = [];
+    for (let m = base - 48; m <= base + 48; m += 12) {
+      if (m >= minMidi && m <= maxMidi) out.push(m);
+    }
+    return out;
+  };
+
+  /** How far the nearest of `targets` is from `from`. */
+  const reachFrom = (from: number, targets: number[]): number =>
+    targets.reduce((best, m) => Math.min(best, Math.abs(m - from)), Infinity);
+
+  const melody: NoteEvent[] = [];
+  let previousMidi: number | null = null;
+  let previousDegree: ScaleDegree | null = null;
+
+  degrees.forEach((degree, i) => {
+    const options = octavesOf(degree);
+    let midi: number;
+
+    if (!options.length) {
+      // No octave of this degree fits the range at all, so the pitch below is
+      // a clamp and the degree label on it is a fiction. Callers filter the
+      // pool with isDegreePlayableInRange precisely so this cannot happen;
+      // say so rather than letting a wrong degree through quietly.
+      console.warn(
+        `generateSingableSequence: degree ${degree} has no octave in ${minMidi}-${maxMidi} ` +
+        `for key ${key}. Filter the pool with isDegreePlayableInRange first.`,
+      );
+      midi = Math.max(minMidi, Math.min(maxMidi, ROOT_MIDI[key] + DEGREE_TO_SEMITONE[degree]));
+    } else if (previousMidi === null) {
+      midi = options.reduce((best, m) =>
+        Math.abs(m - centre) < Math.abs(best - centre) ? m : best);
+    } else if (degree === previousDegree) {
+      const prev = previousMidi;
+      const octaveAway = options.filter(m => Math.abs(m - prev) === 12);
+      if (octaveAway.length) {
+        // Up or down when the range allows both. Deciding this by distance
+        // from the middle is no decision at all — the two octaves sit exactly
+        // as far either side of it — and picking arbitrarily strands the note
+        // that follows: jumping to the top of the range left "5 5 6" with its
+        // 6 ten semitones below, because the nearer octave of 6 was off the
+        // top. So look at the next degree and jump towards it.
+        const next = degrees[i + 1];
+        const nextOctaves = next && next !== degree ? octavesOf(next) : [];
+        midi = nextOctaves.length
+          ? octaveAway.reduce((best, m) =>
+              reachFrom(m, nextOctaves) < reachFrom(best, nextOctaves) ? m : best)
+          // Nothing follows, so nothing to be near: up, which is the plainer
+          // reading of "the same degree again".
+          : octaveAway.reduce((best, m) => (m > best ? m : best));
+      } else {
+        // A range narrower than an octave has nowhere to jump to, so the
+        // repeat stays on the same pitch. Nothing else is available.
+        midi = options.reduce((best, m) => Math.abs(m - prev) < Math.abs(best - prev) ? m : best);
+      }
+    } else {
+      const prev = previousMidi;
+      midi = options.reduce((best, m) => {
+        const d = Math.abs(m - prev), bd = Math.abs(best - prev);
+        if (d !== bd) return d < bd ? m : best;
+        return Math.abs(m - centre) < Math.abs(best - centre) ? m : best;
+      });
+    }
+
+    melody.push({
+      noteInfo: {
+        degree,
+        midi,
+        frequency: 440 * Math.pow(2, (midi - 69) / 12),
+        label: `${degree} (${midi})`,
+      },
+      startTime: i * spacingBeats,
+      duration: spacingBeats,
+    });
+    previousMidi = midi;
+    previousDegree = degree;
   });
 
   return melody;

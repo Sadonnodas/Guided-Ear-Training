@@ -30,6 +30,13 @@ export interface MelodyConstraints {
   minMidi?: number;
   maxMidi?: number;
   rhythm?: RhythmStyle;
+  /**
+   * Seconds per beat, so the generator can tell how long a note actually
+   * lasts. Only the degrees with an accidental in the name need it — their
+   * sung samples say "flat" before the number — so it is optional, and
+   * leaving it out simply means no note is treated as too short.
+   */
+  beatSeconds?: number;
 }
 
 export interface TrainingStage {

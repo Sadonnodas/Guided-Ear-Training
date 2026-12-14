@@ -2,7 +2,9 @@ import { useRef, useCallback } from "react";
 import { audioEngine } from "../audio/AudioEngine.ts";
 import { withDeadline } from "../lib/withDeadline.ts";
 import { speakDegree } from "../audio/speech.ts";
-import { generateMelody, generateFixedPattern } from "../core/MelodyGenerator.ts";
+import {
+  generateMelody, generateFixedPattern, generateSingableSequence, isDegreePlayableInRange,
+} from "../core/MelodyGenerator.ts";
 import { getFretboardConfig } from "../config/FretboardData.ts";
 import { runProgressionsCycle } from "./useProgressionsCycle.ts";
 import type { ChordProgression, ChordInfo } from "../core/ChordProgressionGenerator.ts";
@@ -132,7 +134,7 @@ export function useGameLoop(deps: GameLoopDeps) {
     setActiveMidi(null);
     questionCount.current += 1;
 
-    // ── Find the Tonic ─────────────────────────────────────────────────────────
+    // ── Sing Degree ─────────────────────────────────────────────────────────
     // Its own shape: the key stated by chords, then a named degree to sing
     // from memory, then that degree sung back. Recognising a degree you are
     // given and producing one you are asked for are different skills, and
@@ -149,13 +151,35 @@ export function useGameLoop(deps: GameLoopDeps) {
       }
 
       // Whatever is lit in the visualizer, so you can start on 1-3-5 and open
-      // it up later.
-      const pool = enabledDegreesRef.current.length ? enabledDegreesRef.current : (["1"] as ScaleDegree[]);
+      // it up later — minus anything with no octave inside the vocal range.
+      // Asking for a degree you cannot sing would mean the reveal sings a
+      // different one than the voice named. Melody mode has always filtered
+      // this way; this exercise did not.
+      const vocalMin = settings.refs.minVocalMidi.current;
+      const vocalMax = settings.refs.maxVocalMidi.current;
+      const lit = enabledDegreesRef.current.length
+        ? enabledDegreesRef.current
+        : (["1"] as ScaleDegree[]);
+      const singable = lit.filter(d => isDegreePlayableInRange(d, roundKey, vocalMin, vocalMax));
+      const pool: ScaleDegree[] = singable.length ? singable : (["1"] as ScaleDegree[]);
+
       const wanted = settings.refs.singNotes.current;
       const asked: ScaleDegree[] = Array.from(
         { length: wanted },
         () => pool[Math.floor(Math.random() * pool.length)],
       );
+
+      // Melody Flow applies here too. It used not to, and the degrees called
+      // out ignored "Start on 1" entirely while the toggle sat there looking
+      // as though it did something — reported as confusing, rightly.
+      //
+      // "End on 1" needs a note between the two to mean anything: with two
+      // degrees and both toggles on, the whole question would be "1 1", so
+      // the start wins and the last degree is left free.
+      if (pool.includes("1")) {
+        if (settings.refs.startRoot.current) asked[0] = "1";
+        if (settings.refs.endRoot.current && wanted >= 3) asked[wanted - 1] = "1";
+      }
 
       // The key is stated by a cadence, or by one degree sung with its name —
       // a reference you have to measure from rather than a home handed over.
@@ -174,17 +198,17 @@ export function useGameLoop(deps: GameLoopDeps) {
         Math.floor(Math.random() * (referencePool.length ? referencePool.length : pool.length))
       ];
       const introNotes = keyChanged && byDegree
-        ? generateFixedPattern(
-            [reference], roundKey, scaleTypeRef.current,
-            settings.refs.minVocalMidi.current, settings.refs.maxVocalMidi.current,
+        ? generateSingableSequence(
+            [reference], roundKey, vocalMin, vocalMax, DEGREE_SPACING_BEATS,
           )
         : null;
-      // generateFixedPattern spaces its notes two beats apart, which is also
-      // the spacing the prompts are called out at, so question and answer are
-      // the same shape.
-      const revealNotes = generateFixedPattern(
-        asked, roundKey, scaleTypeRef.current,
-        settings.refs.minVocalMidi.current, settings.refs.maxVocalMidi.current,
+      // Spaced the same two beats apart as the prompts are called out, so
+      // question and answer are the same shape. Nearest-octave voice leading
+      // rather than a free choice of octave per note: "5 6 7" should come
+      // back as a line you could sing, not three correct degrees scattered
+      // across the range.
+      const revealNotes = generateSingableSequence(
+        asked, roundKey, vocalMin, vocalMax, DEGREE_SPACING_BEATS,
       );
 
       await withDeadline(Promise.all([
@@ -438,6 +462,10 @@ export function useGameLoop(deps: GameLoopDeps) {
             minMidi: fretboardRange?.min ?? settings.refs.minVocalMidi.current,
             maxMidi: fretboardRange?.max ?? settings.refs.maxVocalMidi.current,
             rhythm: settings.refs.noteLengths.current,
+            // So accidentals are not put on notes too short to sing their
+            // name. Not passed in the fretboard tab below, which never plays
+            // a vocal sample at all.
+            beatSeconds: 60 / settings.refs.bpm.current,
           },
         });
         playSilent = settings.refs.silentPractice.current;
@@ -496,7 +524,13 @@ export function useGameLoop(deps: GameLoopDeps) {
         noteEvents = generateMelody({
           key: currentCycleKey,
           scaleType: scaleTypeRef.current,
-          constraints: { ...constraints, rhythm: settings.refs.noteLengths.current },
+          constraints: {
+            ...constraints,
+            rhythm: settings.refs.noteLengths.current,
+            // The reveal sings the degrees whatever instrument the question
+            // used, so accidentals need notes long enough to name themselves.
+            beatSeconds: 60 / settings.refs.bpm.current,
+          },
         });
       }
       playSilent = settings.refs.silentPractice.current;
