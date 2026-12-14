@@ -17,7 +17,7 @@ const KEY_DISPLAY_MAP: Record<MusicalKey, string> = {
 interface HeaderProps {
   activeTab: string;
   setActiveTab: (tab: string) => void;
-  /** Find the Tonic hides the key: showing it would be the answer. */
+  /** Sing Degree hides the key: showing it would be the answer. */
   hideKey?: boolean;
   currentKey: MusicalKey;
   setKeyManually: (k: MusicalKey) => void;
@@ -112,7 +112,7 @@ export default function Header({
         >
           Progressions
         </button>
-        {/* Find Note is not a mode of its own — it is one of the Melody
+        {/* Sing Degree is not a mode of its own — it is one of the Melody
             exercises, picked under the visualizer. */}
       </div>
 

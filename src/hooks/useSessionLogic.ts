@@ -82,7 +82,7 @@ export function useSessionLogic() {
   const [activeTab,   setActiveTab]   = usePersistentState("activeTab", "random", asOneOf(TABS));
 
   // Progressions visualizer state
-  // Find the Tonic hides the key until you have answered.
+  // Sing Degree hides the key until you have answered.
   const [tonicRevealed, setTonicRevealed] = useState(false);
 
   const [activeChordIndex, setActiveChordIndex] = useState<number | null>(null);
@@ -322,20 +322,20 @@ export function useSessionLogic() {
   };
 
   /**
-   * Echo, Identify and Find Note are three exercises on the same
+   * Echo, Identify and Sing Degree are three exercises on the same
    * material, and they used to be reached in three different ways: a tab for
    * one, an unlabelled toggle for another. This is the one place that picks
    * between them.
    */
-  const exercise: 'echo' | 'identify' | 'findNote' =
-    activeTab === 'tonic' ? 'findNote' : (settings.inverseMode ? 'identify' : 'echo');
+  const exercise: 'echo' | 'identify' | 'singDegree' =
+    activeTab === 'tonic' ? 'singDegree' : (settings.inverseMode ? 'identify' : 'echo');
 
-  const setExercise = async (next: 'echo' | 'identify' | 'findNote') => {
-    const tab = next === 'findNote' ? 'tonic' : 'random';
+  const setExercise = async (next: 'echo' | 'identify' | 'singDegree') => {
+    const tab = next === 'singDegree' ? 'tonic' : 'random';
     // Awaited: the tab change restores that tab's remembered flags, including
     // inverse, so setting it first would be undone a moment later.
     if (tab !== activeTab) await handleTabChange(tab);
-    if (next !== 'findNote') settings.setInverseMode(next === 'identify');
+    if (next !== 'singDegree') settings.setInverseMode(next === 'identify');
   };
 
   // ── Scale & degree handlers ──────────────────────────────────────────────────

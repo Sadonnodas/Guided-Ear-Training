@@ -27,10 +27,10 @@ const MoreIcon = () => <svg width="16" height="16" viewBox="0 0 24 24" fill="non
 
 const TEMPOS = [60, 80, 100, 120, 150];
 
-const EXERCISES: { value: 'echo' | 'identify' | 'findNote'; label: string; title: string }[] = [
+const EXERCISES: { value: 'echo' | 'identify' | 'singDegree'; label: string; title: string }[] = [
   { value: 'echo', label: 'Echo', title: 'Hear the melody, sing with it, then sing it alone.' },
   { value: 'identify', label: 'Identify', title: 'Hear the melody played twice and name the degrees before the voices reveal them.' },
-  { value: 'findNote', label: 'Find Note', title: 'A voice names a degree with nothing to copy — find the pitch and sing it, then hear it sung back.' },
+  { value: 'singDegree', label: 'Sing Degree', title: 'A voice names a degree with nothing to copy — find the pitch and sing it, then hear it sung back.' },
 ];
 
 const NOTE_LENGTHS: { value: 'steady' | 'varied' | 'complex'; label: string; title: string }[] = [
@@ -96,8 +96,8 @@ interface ControlsProps {
   setLevelPiano: (v: number) => void;
   levelGuitar: number;
   setLevelGuitar: (v: number) => void;
-  exercise: 'echo' | 'identify' | 'findNote';
-  setExercise: (v: 'echo' | 'identify' | 'findNote') => void;
+  exercise: 'echo' | 'identify' | 'singDegree';
+  setExercise: (v: 'echo' | 'identify' | 'singDegree') => void;
   noteLengths: 'steady' | 'varied' | 'complex';
   setNoteLengths: (v: 'steady' | 'varied' | 'complex') => void;
   keyAnchor: 'drone' | 'vocals' | 'chords';
@@ -474,7 +474,7 @@ export default function Controls(props: ControlsProps) {
 
               {props.activeTab === 'tonic' && (
                 <div className="control-section">
-                  <h3 className="section-title">Find Note</h3>
+                  <h3 className="section-title">Sing Degree</h3>
                   <div className="section-subtitle">Key from</div>
                   <div className="toggle-grid-sleek">
                     <div
