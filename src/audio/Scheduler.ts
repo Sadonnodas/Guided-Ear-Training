@@ -294,6 +294,20 @@ export class Scheduler {
       }, at);
     };
 
+    /**
+     * When to trigger a sung sample so that the beat falls on the syllable you
+     * actually hear as the note.
+     *
+     * The samples do not start on their stressed syllable — "seven" begins
+     * with an s, and the e is what lands as the note — so each degree is
+     * triggered early by an amount tuned by ear in LATENCY_OFFSET. The melody
+     * scheduler has always done this and the chord progressions do too; this
+     * round was written without it, which is what made it feel off the beat.
+     * The visuals stay on the true beat, as they do in the melody passes.
+     */
+    const triggerTimeFor = (note: NoteEvent, noteTime: number): number =>
+      Math.max(0, noteTime + (LATENCY_OFFSET[note.noteInfo.degree] || 0));
+
     let cursor = start;
     // The key, stated once: a cadence, or a single degree sung with its name
     // so you have to derive home from it.
@@ -306,8 +320,11 @@ export class Scheduler {
       }
       introNotes?.forEach((note) => {
         const noteTime = cursor + note.startTime * beatSec;
+        schedule(
+          (time) => this.callbacks.playNoteAudio(note, time, false),
+          triggerTimeFor(note, noteTime),
+        );
         schedule((time) => {
-          this.callbacks.playNoteAudio(note, time, false);
           Tone.getDraw().schedule(() => {
             if (!document.hidden) this.callbacks.onNotePlay(note, false);
           }, time);
@@ -330,8 +347,11 @@ export class Scheduler {
     say(opts.revealLabel, revealAt);
     opts.revealNotes.forEach((note, i) => {
       const noteTime = revealAt + note.startTime * beatSec;
+      schedule(
+        (time) => this.callbacks.playNoteAudio(note, time, false),
+        triggerTimeFor(note, noteTime),
+      );
       schedule((time) => {
-        this.callbacks.playNoteAudio(note, time, false);
         // State, not drawing: Draw drops callbacks it reaches late.
         if (i === 0) opts.onReveal();
         Tone.getDraw().schedule(() => {
