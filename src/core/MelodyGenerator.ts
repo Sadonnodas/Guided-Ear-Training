@@ -393,29 +393,49 @@ function buildMelody(options: GeneratorOptions): NoteEvent[] {
 }
 
 /**
+ * Degrees sung below the tonic rather than above it.
+ *
+ * 7 is the leading tone: against a tonic you are holding, it is heard as the
+ * semitone underneath it, not as a major seventh above. Asked to sing "1, 7"
+ * people go down, and reported exactly that.
+ *
+ * b7 is deliberately not in here. It is a whole tone below the tonic rather
+ * than a semitone, with much less of that pull, and it reads as part of the
+ * scale above the tonic at least as often. If it turns out to want singing
+ * below too, this is the only line to change.
+ */
+const DEGREES_BELOW_TONIC: ReadonlySet<ScaleDegree> = new Set<ScaleDegree>(["7"]);
+
+/** The span the fixed register needs: the 7 below the tonic up to the 7 above. */
+const REGISTER_LOW_OFFSET = -1;
+const REGISTER_HIGH_OFFSET = 11;
+
+/**
  * Lay a named list of degrees out as pitches you could actually sing.
  *
  * For the Sing Degree exercise, where a voice calls out degrees and the app
- * sings them back afterwards. generateFixedPattern picks each octave through
- * getNoteForDegree, which chooses roughly uniformly among every octave inside
- * the vocal range — so "5 6 7" came out as 5, the 6 an octave below, and the 7
- * back up again. Each pitch was a correct 5, 6 and 7, and as a melody it was
- * nonsense, which makes it both harder to sing and harder to check.
+ * sings them back afterwards.
  *
- * Three rules, which between them leave no ambiguity about what to sing:
+ * Every degree has one pitch per key: the octave above the tonic, except the
+ * degrees in DEGREES_BELOW_TONIC, which sit underneath it. So "1 5 6" rises
+ * and "1 7" falls a semitone.
  *
- *  1. The first note is the octave of that degree nearest the middle of the
- *     vocal range. Nearest-to-previous alone would still not say whether the
- *     sequence starts high and works down or the reverse; starting in the
- *     middle answers that, and leaves room to move either way.
- *  2. Every later note is the nearest octave of its degree to the note before
- *     it, so consecutive degrees move by step. A tie — the two octaves exactly
- *     a tritone either side — goes to whichever sits nearer the middle, which
- *     keeps a sequence from walking into the edge of the range.
- *  3. A degree repeated immediately jumps an octave instead of sitting on the
- *     same pitch. Rule 1 would otherwise make "5 5 6" two identical notes,
- *     which is indistinguishable from one long note; the octave makes the
- *     repeat audible, and is worth hearing in its own right.
+ * This replaced placing each note nearest the one before it, which was the
+ * wrong thing to measure from. Nearest-to-previous gave "1 5" as a fourth
+ * down and "1 6" as a minor third down, and people sing both of those
+ * upwards, because a degree is heard against the tonic rather than against
+ * whatever was sung last. Anchoring to the tonic is also what the exercise is
+ * for: the skill is how a degree feels against the tonic you are holding, and
+ * a degree that is always in the same place is one fewer thing in the way of
+ * that.
+ *
+ * It costs the octave variety that nearest-to-previous had. That is the point
+ * rather than a side effect — the octave stops being a surprise to resolve
+ * and becomes part of how the degree sounds.
+ *
+ * One exception: a degree repeated immediately jumps an octave rather than
+ * sitting on the same pitch, which would be indistinguishable from one long
+ * note. The note after it returns to the register.
  *
  * The degree is taken as given rather than derived back from the pitch, as
  * getNoteForDegree does: every pitch here is an exact octave of the degree
@@ -429,30 +449,56 @@ export function generateSingableSequence(
   maxMidi: number,
   spacingBeats: number = 2,
 ): NoteEvent[] {
-  const centre = (minMidi + maxMidi) / 2;
+  const inRange = (m: number) => m >= minMidi && m <= maxMidi;
 
+  // Which octave of the tonic to build the register on: the one that fits the
+  // whole register in the vocal range and sits most centrally in it. A range
+  // too narrow to hold the register (13 semitones) has no such octave, and
+  // each degree then falls back to its nearest octave that does fit.
+  const tonicMidi = (() => {
+    const root = ROOT_MIDI[key];
+    const centre = (minMidi + maxMidi) / 2;
+    const candidates: number[] = [];
+    for (let m = root - 48; m <= root + 48; m += 12) candidates.push(m);
+
+    const fits = candidates.filter(
+      m => inRange(m + REGISTER_LOW_OFFSET) && inRange(m + REGISTER_HIGH_OFFSET),
+    );
+    const pool = fits.length ? fits : candidates;
+    // Centre the register, not the tonic: the tonic sits near the bottom of it.
+    const registerCentre = (REGISTER_LOW_OFFSET + REGISTER_HIGH_OFFSET) / 2;
+    return pool.reduce((best, m) =>
+      Math.abs(m + registerCentre - centre) < Math.abs(best + registerCentre - centre) ? m : best);
+  })();
+
+  /** Every octave of `degree` that fits the vocal range, low to high. */
   const octavesOf = (degree: ScaleDegree): number[] => {
     const base = ROOT_MIDI[key] + DEGREE_TO_SEMITONE[degree];
     const out: number[] = [];
-    for (let m = base - 48; m <= base + 48; m += 12) {
-      if (m >= minMidi && m <= maxMidi) out.push(m);
-    }
+    for (let m = base - 48; m <= base + 48; m += 12) if (inRange(m)) out.push(m);
     return out;
   };
 
-  /** How far the nearest of `targets` is from `from`. */
-  const reachFrom = (from: number, targets: number[]): number =>
-    targets.reduce((best, m) => Math.min(best, Math.abs(m - from)), Infinity);
+  /** Where `degree` lives in the register, nudged into range if it must be. */
+  const registerPitch = (degree: ScaleDegree): number | null => {
+    const wanted = tonicMidi + DEGREE_TO_SEMITONE[degree]
+      - (DEGREES_BELOW_TONIC.has(degree) ? 12 : 0);
+    if (inRange(wanted)) return wanted;
+    const options = octavesOf(degree);
+    if (!options.length) return null;
+    return options.reduce((best, m) =>
+      Math.abs(m - wanted) < Math.abs(best - wanted) ? m : best);
+  };
 
   const melody: NoteEvent[] = [];
   let previousMidi: number | null = null;
   let previousDegree: ScaleDegree | null = null;
 
   degrees.forEach((degree, i) => {
-    const options = octavesOf(degree);
+    const home = registerPitch(degree);
     let midi: number;
 
-    if (!options.length) {
+    if (home === null) {
       // No octave of this degree fits the range at all, so the pitch below is
       // a clamp and the degree label on it is a fiction. Callers filter the
       // pool with isDegreePlayableInRange precisely so this cannot happen;
@@ -461,40 +507,18 @@ export function generateSingableSequence(
         `generateSingableSequence: degree ${degree} has no octave in ${minMidi}-${maxMidi} ` +
         `for key ${key}. Filter the pool with isDegreePlayableInRange first.`,
       );
-      midi = Math.max(minMidi, Math.min(maxMidi, ROOT_MIDI[key] + DEGREE_TO_SEMITONE[degree]));
-    } else if (previousMidi === null) {
-      midi = options.reduce((best, m) =>
-        Math.abs(m - centre) < Math.abs(best - centre) ? m : best);
-    } else if (degree === previousDegree) {
+      midi = Math.max(minMidi, Math.min(maxMidi, tonicMidi + DEGREE_TO_SEMITONE[degree]));
+    } else if (degree === previousDegree && previousMidi !== null) {
+      // Repeated degree: move an octave so the repeat is audible. Up by
+      // preference — "the same note higher" is the plainer gesture, and the
+      // register sits low enough in the range that jumping down tends to
+      // land on the bottom note and make the return to the register a wider
+      // leap than the jump was. Down when there is no room above.
       const prev = previousMidi;
-      const octaveAway = options.filter(m => Math.abs(m - prev) === 12);
-      if (octaveAway.length) {
-        // Up or down when the range allows both. Deciding this by distance
-        // from the middle is no decision at all — the two octaves sit exactly
-        // as far either side of it — and picking arbitrarily strands the note
-        // that follows: jumping to the top of the range left "5 5 6" with its
-        // 6 ten semitones below, because the nearer octave of 6 was off the
-        // top. So look at the next degree and jump towards it.
-        const next = degrees[i + 1];
-        const nextOctaves = next && next !== degree ? octavesOf(next) : [];
-        midi = nextOctaves.length
-          ? octaveAway.reduce((best, m) =>
-              reachFrom(m, nextOctaves) < reachFrom(best, nextOctaves) ? m : best)
-          // Nothing follows, so nothing to be near: up, which is the plainer
-          // reading of "the same degree again".
-          : octaveAway.reduce((best, m) => (m > best ? m : best));
-      } else {
-        // A range narrower than an octave has nowhere to jump to, so the
-        // repeat stays on the same pitch. Nothing else is available.
-        midi = options.reduce((best, m) => Math.abs(m - prev) < Math.abs(best - prev) ? m : best);
-      }
+      const jump = [prev + 12, prev - 12].filter(inRange);
+      midi = jump.length ? jump[0] : home;
     } else {
-      const prev = previousMidi;
-      midi = options.reduce((best, m) => {
-        const d = Math.abs(m - prev), bd = Math.abs(best - prev);
-        if (d !== bd) return d < bd ? m : best;
-        return Math.abs(m - centre) < Math.abs(best - centre) ? m : best;
-      });
+      midi = home;
     }
 
     melody.push({
